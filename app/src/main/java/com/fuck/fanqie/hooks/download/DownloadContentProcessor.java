@@ -10,10 +10,13 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 import de.robv.android.xposed.XposedHelpers;
 
 public final class DownloadContentProcessor {
+    private static final Pattern ARTICLE_FRAGMENT_START = Pattern.compile("^<(?:header|article)(?=[\\s/>])");
+
     private final CachedTargets cachedTargets;
     private final ClassLoader hostClassLoader;
 
@@ -157,7 +160,7 @@ public final class DownloadContentProcessor {
     }
 
     public String extractPlainTextContent(Object chapterInfo, String decryptedContent) {
-        // x.a 只解密/解压；EPUB 章节仍是完整 XHTML 文档，不能原样写进 TXT。
+        // 解码后的正文可能是完整 XHTML，也可能是以 header 或 article 开头的片段。
         if (decryptedContent == null || decryptedContent.length() == 0) {
             return null;
         }
@@ -165,7 +168,8 @@ public final class DownloadContentProcessor {
         String trimmed = lower.trim();
         if (!trimmed.startsWith("<?xml") && !trimmed.startsWith("<!doctype")
                 && !trimmed.startsWith("<html") && !trimmed.startsWith("<body")
-                && !trimmed.startsWith("<blk") && !trimmed.startsWith("<p")) {
+                && !trimmed.startsWith("<blk") && !trimmed.startsWith("<p")
+                && !ARTICLE_FRAGMENT_START.matcher(trimmed).find()) {
             return decryptedContent;
         }
         int bodyStart = lower.indexOf("<body");
