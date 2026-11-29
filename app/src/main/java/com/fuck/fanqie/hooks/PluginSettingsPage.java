@@ -1,12 +1,10 @@
 package com.fuck.fanqie.hooks;
 
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Looper;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -37,7 +35,7 @@ import de.robv.android.xposed.XposedBridge;
 
 /** 宿主内单页设置；多选使用选择框，保存配置与运行配置分离。 */
 final class PluginSettingsPage {
-    private static final String EXTRA_PAGE = "com.fuck.fanqie.extra.PLUGIN_SETTINGS_PAGE";
+    static final String EXTRA_PAGE = "com.fuck.fanqie.extra.PLUGIN_SETTINGS_PAGE";
     private static Method nightMode;
     private static boolean lifecycleInstalled;
     private static final Map<Activity, Boolean> pageThemes = Collections.synchronizedMap(new java.util.WeakHashMap<Activity, Boolean>());
@@ -113,7 +111,7 @@ final class PluginSettingsPage {
         return intent != null && intent.getBooleanExtra(EXTRA_PAGE, false);
     }
 
-    private static boolean isDark(Activity activity) {
+    static boolean isDark(Activity activity) {
         if (nightMode != null) {
             try { return Boolean.TRUE.equals(nightMode.invoke(null)); }
             catch (ReflectiveOperationException error) { HookUtils.logError("FQHook+Settings: 宿主主题读取失败: ", error); }
@@ -126,11 +124,16 @@ final class PluginSettingsPage {
         if (lifecycleInstalled) return;
         lifecycleInstalled = true;
         application.registerActivityLifecycleCallbacks(new android.app.Application.ActivityLifecycleCallbacks() {
-            @Override public void onActivityResumed(Activity activity) { refreshTheme(activity); }
+            @Override public void onActivityResumed(Activity activity) {
+                refreshTheme(activity);
+                refreshAiSummary(activity);
+            }
             @Override public void onActivityDestroyed(Activity activity) { pageThemes.remove(activity); }
             @Override public void onActivityCreated(Activity activity, android.os.Bundle state) { }
             @Override public void onActivityStarted(Activity activity) { }
-            @Override public void onActivityPaused(Activity activity) { }
+            @Override public void onActivityPaused(Activity activity) {
+                if (isPluginPage(activity) && AiSettingsPage.isAiPage(activity)) AiSettingsPage.flush(activity);
+            }
             @Override public void onActivityStopped(Activity activity) { }
             @Override public void onActivitySaveInstanceState(Activity activity, android.os.Bundle state) { }
         });
@@ -176,6 +179,13 @@ final class PluginSettingsPage {
         int secondary = themeColor(activity, android.R.attr.textColorSecondary,
                 dark ? Color.LTGRAY : Color.DKGRAY);
 
+        if (AiSettingsPage.isAiPage(activity)) {
+            activity.setContentView(AiSettingsPage.build(activity, dark, background, primary, secondary));
+            activity.setTitle("封面页 AI 解读");
+            XposedBridge.log("FQHook+AI: 已打开 AI 设置页面");
+            return;
+        }
+
         LinearLayout page = new LinearLayout(activity);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setBackgroundColor(background);
@@ -194,19 +204,24 @@ final class PluginSettingsPage {
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setGravity(Gravity.CENTER_VERTICAL);
         toolbar.addView(title, new LinearLayout.LayoutParams(0, -1, 1));
-        TextView restart = text(activity, "重启", 15, primary);
-        restart.setGravity(Gravity.CENTER);
+        // 工具栏按钮沿用 AI 页的胶囊样式。
+        TextView restart = SettingsStyle.pill(activity, "重启", false, primary, dark, 13, 14, 6);
         restart.setContentDescription("重启宿主");
-        restart.setFocusable(true);
-        restart.setOnClickListener(view -> new AlertDialog.Builder(activity).setTitle("重启番茄？")
-                .setMessage("将关闭当前页面并应用已保存设置。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("重启", (dialog, which) -> restartHost(activity, restart)).show());
-        toolbar.addView(restart, new LinearLayout.LayoutParams(dp(activity, 64), -1));
+        restart.setOnClickListener(view -> new SettingsDialog.Builder(activity, dark, primary, secondary)
+                .title("重启番茄？")
+                .message("将关闭当前页面并应用已保存设置。")
+                .negative("取消", null)
+                .positive("重启", dialog -> {
+                    restartHost(activity, restart);
+                    return true;
+                }).show());
+        LinearLayout.LayoutParams restartParams = new LinearLayout.LayoutParams(-2, -2);
+        restartParams.rightMargin = dp(activity, 12);
+        toolbar.addView(restart, restartParams);
         page.addView(toolbar, new LinearLayout.LayoutParams(-1, dp(activity, 56)));
 
         View divider = new View(activity);
-        divider.setBackgroundColor(dark ? 0x33FFFFFF : 0x18000000);
+        divider.setBackgroundColor(SettingsStyle.toolbarDivider(dark));
         page.addView(divider, new LinearLayout.LayoutParams(-1, dp(activity, 1)));
 
         ScrollView scroll = new ScrollView(activity);
@@ -225,6 +240,9 @@ final class PluginSettingsPage {
                 if (group.equals(option.group)) setting(activity, card, option, status, primary, secondary, dark);
             }
         }
+        addText(activity, body, "AI 解读", 17, primary);
+        LinearLayout aiCard = card(activity, body, dark);
+        aiSetting(activity, aiCard, primary, secondary, dark);
         addText(activity, body, "FQ " + BuildConfig.VERSION_NAME, 13, secondary);
         scroll.addView(body, new ScrollView.LayoutParams(-1, -2));
         page.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -285,10 +303,9 @@ final class PluginSettingsPage {
         LinearLayout card = new LinearLayout(activity);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setPadding(dp(activity, 16), dp(activity, 4), dp(activity, 16), dp(activity, 4));
-        GradientDrawable background = new GradientDrawable();
-        background.setColor(dark ? 0x12FFFFFF : 0x08000000);
-        background.setCornerRadius(dp(activity, 12));
-        card.setBackground(background);
+        // 裁剪到卡片圆角，子行的按压水波纹不会溢出。
+        card.setBackground(SettingsStyle.rounded(activity, SettingsStyle.cardFill(dark), 12));
+        card.setClipToOutline(true);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
         params.topMargin = dp(activity, 12);
         body.addView(card, params);
@@ -314,16 +331,18 @@ final class PluginSettingsPage {
             row.addView(summary, new LinearLayout.LayoutParams(-2, -2));
             row.setFocusable(true);
             row.setContentDescription(option.title);
-            row.setOnClickListener(view -> NavigationEditor.open(activity, () -> {
+            row.setOnClickListener(view -> NavigationEditor.open(activity, dark, primary, secondary, () -> {
                 summary.setText(NavigationEditor.summary());
                 updateStatus(status);
             }));
+            SettingsStyle.ripple(row, dark);
         } else if (option.dynamic()) {
             TextView summary = text(activity, dynamicSummary(option), 13, secondary);
             row.addView(summary, new LinearLayout.LayoutParams(-2, -2));
             row.setFocusable(true);
             row.setContentDescription(option.title);
-            row.setOnClickListener(view -> showDynamic(activity, option, summary, status));
+            row.setOnClickListener(view -> showDynamic(activity, option, summary, status, dark, primary, secondary));
+            SettingsStyle.ripple(row, dark);
         } else if (option.multiple()) {
             TextView summary = text(activity, summary(option, saved), 13, secondary);
             row.addView(summary, new LinearLayout.LayoutParams(-2, -2));
@@ -333,18 +352,21 @@ final class PluginSettingsPage {
                 Map<String, Boolean> current = PluginSettings.saved();
                 boolean[] selected = new boolean[option.keys.length];
                 for (int i = 0; i < selected.length; i++) selected[i] = current.get(option.keys[i]);
-                new AlertDialog.Builder(activity).setTitle(option.title)
-                        .setMultiChoiceItems(option.labels, selected, (dialog, which, checked) -> selected[which] = checked)
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton("保存", (dialog, which) -> {
+                new SettingsDialog.Builder(activity, dark, primary, secondary)
+                        .title(option.title)
+                        .multi(option.labels, selected)
+                        .negative("取消", null)
+                        .positive("保存", dialog -> {
                             Map<String, Boolean> changes = new HashMap<>();
                             for (int i = 0; i < selected.length; i++) changes.put(option.keys[i], selected[i]);
                             if (save(activity, changes)) {
                                 summary.setText(summary(option, PluginSettings.saved()));
                                 updateStatus(status);
                             }
+                            return true;
                         }).show();
             });
+            SettingsStyle.ripple(row, dark);
         } else {
             Switch control = new Switch(activity);
             control.setContentDescription(option.title);
@@ -359,14 +381,45 @@ final class PluginSettingsPage {
                 }
                 updateStatus(status);
             });
+            SettingsStyle.tintSwitch(control, dark);
             row.addView(control, new LinearLayout.LayoutParams(-2, -2));
         }
-        card.addView(row, new LinearLayout.LayoutParams(-1, -2));
-        View divider = new View(activity);
-        divider.setBackgroundColor(dark ? 0x18FFFFFF : 0x10000000);
-        card.addView(divider, new LinearLayout.LayoutParams(-1, dp(activity, 1)));
+        addRow(activity, card, row, dark);
     }
 
+    /** 分隔线只加在行与行之间，卡片底部不留悬空线。 */
+    private static void addRow(Activity activity, LinearLayout card, View row, boolean dark) {
+        if (card.getChildCount() > 0) card.addView(SettingsStyle.divider(activity, dark, 0, 0));
+        card.addView(row, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private static final String AI_SUMMARY_TAG = "fq_ai_summary";
+
+    /** AI 配置在独立设置页即时保存（下次翻到封面读取），不计入"重启后生效"的插件开关。 */
+    private static void aiSetting(Activity activity, LinearLayout card, int primary, int secondary, boolean dark) {
+        LinearLayout row = new LinearLayout(activity);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(dp(activity, 56));
+        TextView label = text(activity, "封面页 AI 解读", 15, primary);
+        label.setPadding(0, dp(activity, 12), dp(activity, 12), dp(activity, 12));
+        row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView summary = text(activity, AiSettingsPage.summary(activity), 13, secondary);
+        summary.setTag(AI_SUMMARY_TAG);
+        row.addView(summary, new LinearLayout.LayoutParams(-2, -2));
+        row.setFocusable(true);
+        row.setContentDescription("封面页 AI 解读");
+        row.setOnClickListener(view -> AiSettingsPage.open(activity));
+        SettingsStyle.ripple(row, dark);
+        addRow(activity, card, row, dark);
+    }
+
+    /** 从 AI 设置页返回时刷新摘要。 */
+    private static void refreshAiSummary(Activity activity) {
+        if (!isPluginPage(activity) || AiSettingsPage.isAiPage(activity)) return;
+        View content = activity.findViewById(android.R.id.content);
+        View summary = content == null ? null : content.findViewWithTag(AI_SUMMARY_TAG);
+        if (summary instanceof TextView) ((TextView) summary).setText(AiSettingsPage.summary(activity));
+    }
     private static String dynamicSummary(PluginSettings.Option option) {
         List<DynamicItems.Item> items = DynamicItems.list(option.key);
         Map<String, Boolean> saved = PluginSettings.saved();
@@ -377,12 +430,13 @@ final class PluginSettingsPage {
         return total == 0 ? "暂未发现  ›" : selected + "/" + total + "  ›";
     }
 
-    private static void showDynamic(Activity activity, PluginSettings.Option option, TextView summary, TextView status) {
+    private static void showDynamic(Activity activity, PluginSettings.Option option, TextView summary, TextView status,
+                                     boolean dark, int primary, int secondary) {
         List<DynamicItems.Item> items = DynamicItems.list(option.key);
         if (items.isEmpty() && option.keys.length == 0) {
-            new AlertDialog.Builder(activity).setTitle(option.title)
-                    .setMessage("请浏览" + ("mine".equals(option.key) ? "我的页" : DynamicItems.SEARCH.equals(option.key) ? "搜索结果页" : DynamicItems.BANNERS.equals(option.key) ? "书架，等待 Banner 数据加载" : DynamicItems.POPUPS.equals(option.key) ? "宿主相关页面，等待弹窗申请（所有类型均纳入识别，勾选才拦截）" : "top_tabs".equals(option.key) ? "书城顶部频道" : "书城推荐") + "后重试")
-                    .setPositiveButton("知道了", null).show();
+            new SettingsDialog.Builder(activity, dark, primary, secondary).title(option.title)
+                    .message("请浏览" + ("mine".equals(option.key) ? "我的页" : DynamicItems.SEARCH.equals(option.key) ? "搜索结果页" : DynamicItems.BANNERS.equals(option.key) ? "书架，等待 Banner 数据加载" : DynamicItems.POPUPS.equals(option.key) ? "宿主相关页面，等待弹窗申请（所有类型均纳入识别，勾选才拦截）" : "top_tabs".equals(option.key) ? "书城顶部频道" : "书城推荐") + "后重试")
+                    .positive("知道了", null).show();
             return;
         }
         int fixedCount = option.keys.length;
@@ -397,10 +451,11 @@ final class PluginSettingsPage {
             labels[fixedCount + i] = items.get(i).display();
             selected[fixedCount + i] = DynamicItems.selected(items.get(i));
         }
-        new AlertDialog.Builder(activity).setTitle(option.title + " · 勾选屏蔽")
-                .setMultiChoiceItems(labels, selected, (dialog, which, checked) -> selected[which] = checked)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("保存", (dialog, which) -> {
+        new SettingsDialog.Builder(activity, dark, primary, secondary)
+                .title(option.title + " · 勾选屏蔽")
+                .multi(labels, selected)
+                .negative("取消", null)
+                .positive("保存", dialog -> {
                     try {
                         if (fixedCount > 0) {
                             Map<String, Boolean> changes = new HashMap<>();
@@ -417,6 +472,7 @@ final class PluginSettingsPage {
                         HookUtils.logError("FQHook+Dynamic: 选择保存失败: ", throwable);
                         Toast.makeText(activity, "保存失败，请重试", Toast.LENGTH_SHORT).show();
                     }
+                    return true;
                 }).show();
     }
 
@@ -439,11 +495,7 @@ final class PluginSettingsPage {
     }
 
     private static TextView text(Activity activity, String value, int size, int color) {
-        TextView text = new TextView(activity);
-        text.setText(value);
-        text.setTextSize(size);
-        text.setTextColor(color);
-        return text;
+        return SettingsStyle.text(activity, value, size, color);
     }
 
     private static void addText(Activity activity, LinearLayout body, String value, int size, int color) {
@@ -467,6 +519,6 @@ final class PluginSettingsPage {
     }
 
     private static int dp(Activity activity, int value) {
-        return Math.round(value * activity.getResources().getDisplayMetrics().density);
+        return SettingsStyle.dp(activity, value);
     }
 }

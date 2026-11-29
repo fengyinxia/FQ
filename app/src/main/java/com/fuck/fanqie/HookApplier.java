@@ -16,6 +16,7 @@ public class HookApplier {
     private final com.fuck.fanqie.hooks.SearchResultHooks searchResultHooks;
     private final DownloadHooks downloadHooks;
     private final SettingsEntryHooks settingsEntryHooks;
+    private final com.fuck.fanqie.ai.AiCoverHooks aiCoverHooks;
 
     public HookApplier(CachedTargets cachedTargets, ClassLoader hostClassLoader) {
         featureHooks = new FeatureHooks(cachedTargets, hostClassLoader);
@@ -25,6 +26,7 @@ public class HookApplier {
         searchResultHooks = new com.fuck.fanqie.hooks.SearchResultHooks(cachedTargets);
         downloadHooks = new DownloadHooks(cachedTargets, hostClassLoader);
         settingsEntryHooks = new SettingsEntryHooks(cachedTargets, hostClassLoader);
+        aiCoverHooks = new com.fuck.fanqie.ai.AiCoverHooks(cachedTargets, hostClassLoader);
     }
 
     public void applyHooks() {
@@ -36,6 +38,8 @@ public class HookApplier {
         install("界面", () -> uiHooks.apply());
         install("搜索结果", () -> searchResultHooks.apply());
         install("下载", () -> downloadHooks.apply());
+        // 入口常驻安装；是否显示由 AI 配置开关即时决定，配置与 DexKit 缓存独立。
+        install("AI 解读", () -> aiCoverHooks.apply());
     }
 
     private static void install(String name, Runnable action) {

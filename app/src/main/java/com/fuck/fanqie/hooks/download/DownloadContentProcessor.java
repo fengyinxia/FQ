@@ -135,6 +135,27 @@ public final class DownloadContentProcessor {
         return restoredCount;
     }
 
+    /** 读取单章本地缓存并解密为纯文本；未缓存或仍为密文时返回 null，不触发网络拉取。 */
+    public String readCachedChapterText(String bookId, String chapterId) {
+        Object chapterInfo = loadCachedChapterInfo(bookId, chapterId);
+        if (chapterInfo == null) return null;
+        String encryptedContent = getStringFieldSafely(chapterInfo, "content");
+        Object decrypted = decryptChapterInfo(chapterInfo);
+        if (decrypted == null) return null;
+        String content = getStringFieldSafely(decrypted, "content");
+        int keyVersion;
+        try {
+            keyVersion = XposedHelpers.getIntField(chapterInfo, "keyVersion");
+        } catch (Throwable error) {
+            return null;
+        }
+        if (content == null || content.length() == 0
+                || (keyVersion != Integer.MIN_VALUE && content.equals(encryptedContent))) {
+            return null;
+        }
+        return extractPlainTextContent(decrypted, content);
+    }
+
     public String extractPlainTextContent(Object chapterInfo, String decryptedContent) {
         // x.a 只解密/解压；EPUB 章节仍是完整 XHTML 文档，不能原样写进 TXT。
         if (decryptedContent == null || decryptedContent.length() == 0) {

@@ -606,6 +606,56 @@ public class UIFinder extends BaseFinder {
         }
     }
 
+    private void findRecommendLoadMoreTargets(DexKitBridge bridge) {
+        try {
+            String pkg = "com.dragon.read.component.biz.impl.bookmall.holder.staggeredinfinite";
+            List<MethodData> loads = bridge.findMethod(FindMethod.create().searchPackages(new String[]{pkg})
+                    .matcher(MethodMatcher.create().paramCount(0).returnType(Void.TYPE)
+                            .addUsingString("unlimited_load_more").addUsingString("triggerLoad")));
+            List<MethodData> results = bridge.findMethod(FindMethod.create().searchPackages(new String[]{pkg})
+                    .matcher(MethodMatcher.create().name("accept").paramCount(1).returnType(Void.TYPE)
+                            .addUsingString("onReceiveResultData").addUsingString("store_card_request_cost")));
+            if (loads.size() != 1 || results.size() != 1) {
+                throw new IllegalStateException("加载更多入口候选数=" + loads.size() + "，结果回调候选数=" + results.size());
+            }
+            MethodData load = loads.get(0);
+            MethodData result = results.get(0);
+            // 加载状态对象：加载入口所属类的实例字段，入口与结果回调都读取它，且其中唯一的 boolean 被二者分别读、写。
+            List<FieldData[]> pairs = new ArrayList<>();
+            for (UsingFieldData usage : load.getUsingFields()) {
+                FieldData state = usage.getField();
+                if (!usage.getUsingType().isRead() || Modifier.isStatic(state.getModifiers())
+                        || !load.getDeclaredClassName().equals(state.getDeclaredClassName())
+                        || !readsField(result, state)) continue;
+                for (UsingFieldData inner : load.getUsingFields()) {
+                    FieldData flag = inner.getField();
+                    if (inner.getUsingType().isRead() && "boolean".equals(flag.getTypeName())
+                            && state.getTypeName().equals(flag.getDeclaredClassName())
+                            && writesField(result, flag)) {
+                        pairs.add(new FieldData[]{state, flag});
+                    }
+                }
+            }
+            java.util.LinkedHashMap<String, FieldData[]> unique = new java.util.LinkedHashMap<>();
+            for (FieldData[] pair : pairs) unique.put(pair[0].getDescriptor() + pair[1].getDescriptor(), pair);
+            if (unique.size() != 1) throw new IllegalStateException("加载状态字段不唯一，候选数=" + unique.size());
+            FieldData[] pair = unique.values().iterator().next();
+            cacheMethod(HookTargets.KEY_RECOMMEND_LOAD_MORE_METHOD, load);
+            cacheMethod(HookTargets.KEY_RECOMMEND_LOAD_MORE_RESULT_METHOD, result);
+            scanResult.putField(HookTargets.KEY_RECOMMEND_LOAD_STATE_FIELD, pair[0]);
+            scanResult.putField(HookTargets.KEY_RECOMMEND_HAS_MORE_FIELD, pair[1]);
+        } catch (Throwable throwable) {
+            log("查找推荐流加载更多目标失败", throwable);
+        }
+    }
+
+    private boolean readsField(MethodData method, FieldData field) {
+        for (UsingFieldData usage : method.getUsingFields()) {
+            if (usage.getUsingType().isRead() && field.getDescriptor().equals(usage.getField().getDescriptor())) return true;
+        }
+        return false;
+    }
+
     private void findRecommendParseMethods(DexKitBridge bridge) {
         try {
             List<MethodData> nativeMethods = bridge.findMethod(FindMethod.create()
@@ -631,6 +681,7 @@ public class UIFinder extends BaseFinder {
         } catch (Throwable throwable) {
             log("查找原生推荐场景解析入口失败", throwable);
         }
+        findRecommendLoadMoreTargets(bridge);
         try {
             List<MethodData> kmpMethods = bridge.findMethod(FindMethod.create()
                     .searchPackages(new String[]{"com.dragon.read.kmp.common_feed.data"})

@@ -30,6 +30,11 @@ public class UIHooks extends BaseHook {
     private final RecommendFilterHelper recommendFilterHelper;
     private final SearchCueWordFilter searchCueWordFilter = new SearchCueWordFilter();
     private final ThreadLocal<Integer> myPageCreationDepth = new ThreadLocal<>();
+    private static final int MAX_EMPTY_PAGE_RETRIES = 20;
+    private final java.util.concurrent.atomic.AtomicInteger recommendFilteredSincePage =
+            new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.Map<Object, Integer> emptyPageRetries =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<Object, Integer>());
 
     public UIHooks(CachedTargets cachedTargets, ClassLoader hostClassLoader) {
         super(hostClassLoader);
@@ -552,8 +557,110 @@ public class UIHooks extends BaseHook {
         installRecommendSceneHook(HookTargets.KEY_RECOMMEND_MALL_PARSE_METHOD, -1);
         installRecommendSceneHook(HookTargets.KEY_RECOMMEND_NATIVE_PARSE_METHOD, 3);
         installRecommendSceneHook(HookTargets.KEY_RECOMMEND_KMP_PARSE_METHOD, 4);
+        installRecommendLoadMoreHook();
         // V 无业务来源参数；K/U 已递归处理书城数据，不能在共用底层再次无条件过滤。
         XposedBridge.log("FQHook+RecommendFlow: 已安装仅书城推荐的动态目录发现与过滤");
+    }
+
+    /**
+     * 原生书城瀑布流加载更多：服务端仍有下一页、但本页内容被推荐过滤全部移除时，宿主会把空页当作没有更多。
+     * 此时恢复宿主的 hasMore 并继续请求下一页，连续空页超过上限后保留宿主的到底状态。
+     */
+    private void installRecommendLoadMoreHook() {
+        try {
+            final Method load = cachedTargets.method(HookTargets.KEY_RECOMMEND_LOAD_MORE_METHOD);
+            Method result = cachedTargets.method(HookTargets.KEY_RECOMMEND_LOAD_MORE_RESULT_METHOD);
+            final Field state = cachedTargets.field(HookTargets.KEY_RECOMMEND_LOAD_STATE_FIELD);
+            final Field hasMore = cachedTargets.field(HookTargets.KEY_RECOMMEND_HAS_MORE_FIELD);
+            if (load == null || result == null || state == null || hasMore == null
+                    || load.getParameterTypes().length != 0 || result.getParameterTypes().length != 1
+                    || hasMore.getType() != boolean.class
+                    || !state.getDeclaringClass().isAssignableFrom(load.getDeclaringClass())
+                    || hasMore.getDeclaringClass() != state.getType()) {
+                XposedBridge.log("FQHook+RecommendFlow: 加载更多目标缺失或不兼容，空页续载未安装");
+                return;
+            }
+            Field holderField = null;
+            for (Field field : result.getDeclaringClass().getDeclaredFields()) {
+                if (!Modifier.isStatic(field.getModifiers()) && field.getType() == load.getDeclaringClass()) {
+                    if (holderField != null) {
+                        XposedBridge.log("FQHook+RecommendFlow: 加载结果回调持有者字段不唯一，空页续载未安装");
+                        return;
+                    }
+                    holderField = field;
+                }
+            }
+            if (holderField == null) {
+                XposedBridge.log("FQHook+RecommendFlow: 加载结果回调缺少持有者字段，空页续载未安装");
+                return;
+            }
+            final Field holderRef = holderField;
+            holderRef.setAccessible(true);
+            state.setAccessible(true);
+            hasMore.setAccessible(true);
+            load.setAccessible(true);
+            final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+            // 过滤计数只在结果回调中取出清零：滑动期间宿主会反复调用加载入口并因加载中直接返回，
+            // 若在入口清零会把正在解析的这一页的过滤记录抹掉。
+            XposedBridge.hookMethod(result, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    try {
+                        int filtered = recommendFilteredSincePage.getAndSet(0);
+                        Object holder = holderRef.get(param.thisObject);
+                        if (holder == null) return;
+                        Object page = param.args[0];
+                        Object loadState = state.get(holder);
+                        boolean more = loadState != null && hasMore.getBoolean(loadState);
+                        if (!(page instanceof List<?>) || !((List<?>) page).isEmpty()) {
+                            emptyPageRetries.remove(holder);
+                            return;
+                        }
+                        if (filtered > 0 && more) {
+                            param.setObjectExtra("fq_empty_page_holder", holder);
+                        } else {
+                            XposedBridge.log("FQHook+RecommendFlow: 空页未续载 filtered=" + filtered + ",hasMore=" + more);
+                        }
+                    } catch (Throwable throwable) {
+                        HookUtils.logError("FQHook+RecommendFlow: 空页检查失败，保留宿主: ", throwable);
+                    }
+                }
+
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    final Object holder = param.getObjectExtra("fq_empty_page_holder");
+                    if (holder == null) return;
+                    try {
+                        Integer previous = emptyPageRetries.get(holder);
+                        int attempt = previous == null ? 1 : previous + 1;
+                        if (attempt > MAX_EMPTY_PAGE_RETRIES) {
+                            emptyPageRetries.remove(holder);
+                            XposedBridge.log("FQHook+RecommendFlow: 连续 " + MAX_EMPTY_PAGE_RETRIES
+                                    + " 页被全部过滤，停止续载，保留宿主到底状态");
+                            return;
+                        }
+                        emptyPageRetries.put(holder, attempt);
+                        hasMore.setBoolean(state.get(holder), true);
+                        XposedBridge.log("FQHook+RecommendFlow: 本页内容被全部过滤，服务端仍有更多，续载第 " + attempt + " 次");
+                        main.post(new Runnable() {
+                            @Override
+                            public void run() {
+                                try {
+                                    load.invoke(holder);
+                                } catch (Throwable throwable) {
+                                    HookUtils.logError("FQHook+RecommendFlow: 续载请求失败: ", throwable);
+                                }
+                            }
+                        });
+                    } catch (Throwable throwable) {
+                        HookUtils.logError("FQHook+RecommendFlow: 空页续载失败，保留宿主: ", throwable);
+                    }
+                }
+            });
+            XposedBridge.log("FQHook+RecommendFlow: 已安装空页续载: " + load + " / " + result);
+        } catch (Throwable throwable) {
+            HookUtils.logError("FQHook+RecommendFlow: 空页续载 Hook 失败: ", throwable);
+        }
     }
 
     private void installRecommendSceneHook(String key, final int sceneIndex) {
@@ -621,6 +728,7 @@ public class UIHooks extends BaseHook {
                         if (!recommend) return;
                         String reason = recommendFilterHelper.filterTree(cell, true);
                         if (reason != null) {
+                            recommendFilteredSincePage.incrementAndGet();
                             param.setResult(new ArrayList<>());
                             XposedBridge.log("FQHook+RecommendFlow: 场景过滤 " + key + " " + reason);
                         } else if (seen.size() < 24) {

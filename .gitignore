@@ -19,3 +19,6 @@ app/build/
 # 宿主 APK 样本与根目录杂散 APK
 /samples/
 /*.apk
+
+# OpenChamber 会话目录
+/.openchamber/

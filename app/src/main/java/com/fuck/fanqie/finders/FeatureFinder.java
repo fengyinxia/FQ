@@ -30,6 +30,23 @@ public class FeatureFinder extends BaseFinder {
         findBookshelfNameMethods(bridge);
         findCoverAbstractBindMethod(bridge);
         findCoverRankDecorateMethod(bridge);
+        findCoverLineVisibility(bridge);
+    }
+
+    private void findCoverLineVisibility(DexKitBridge bridge) {
+        String[][] targets = {
+                {HookTargets.KEY_COVER_LINE_VISIBLE_METHOD, "dispatch book cover visible"},
+                {HookTargets.KEY_COVER_LINE_INVISIBLE_METHOD, "dispatch book cover invisible"}};
+        for (String[] target : targets) {
+            try {
+                List<MethodData> methods = bridge.findMethod(FindMethod.create()
+                        .searchPackages(new String[]{"com.dragon.read.reader.bookcover"})
+                        .matcher(MethodMatcher.create().paramCount(0).returnType(Void.TYPE)
+                                .addUsingString(target[1])));
+                if (methods.size() == 1 && methods.get(0).isMethod()) cacheMethod(target[0], methods.get(0));
+                else log(target[0] + " 无法唯一定位，候选数=" + methods.size());
+            } catch (Throwable error) { log("查找封面可见性回调失败 " + target[0], error); }
+        }
     }
 
     private void findCoverRankDecorateMethod(DexKitBridge bridge) {

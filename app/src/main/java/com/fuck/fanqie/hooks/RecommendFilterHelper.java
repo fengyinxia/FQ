@@ -4,7 +4,9 @@ import com.fuck.fanqie.PluginSettings;
 import com.fuck.fanqie.DynamicItems;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
@@ -15,6 +17,10 @@ import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 
 final class RecommendFilterHelper {
+    private static final Set<String> PAGED_CONTAINERS = new HashSet<>(Arrays.asList(
+            "MixedUnlimited", "DoubleRowMixedUnlimited", "DoubleRowMixedUnlimitedWithFilter",
+            "MultiTabMixedUnlimited", "MultiTabMixedUnlimitedV2"));
+
     private final ClassLoader hostClassLoader;
 
     RecommendFilterHelper(ClassLoader hostClassLoader) {
@@ -95,7 +101,13 @@ final class RecommendFilterHelper {
             if (kept.size() != original.size()) {
                 XposedHelpers.setObjectField(cell, "cellData", kept);
                 if (kept.isEmpty()) {
-                    return "emptyNested/showType=" + resolveName(readField(cell, "showType"));
+                    String showType = resolveName(readField(cell, "showType"));
+                    // 无限流容器携带分页游标，整体移除会让宿主判定没有更多内容；只清空内容，保留容器。
+                    if (PAGED_CONTAINERS.contains(showType)) {
+                        XposedBridge.log("FQHook+RecommendFlow: 无限流容器内容已全部过滤，保留容器分页 showType=" + showType);
+                        return null;
+                    }
+                    return "emptyNested/showType=" + showType;
                 }
             }
             // 混合流/分页容器本身不套用叶子 group 白名单，避免连同小说整段删除。

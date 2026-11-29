@@ -36,6 +36,8 @@ public final class HookTargets {
     public static final String KEY_BOOKSHELF_FORMAT_NAME_METHOD = "method_bookshelf_format_name";
     public static final String KEY_COVER_ORIGINAL_SOURCE_METHOD = "method_cover_original_source";
     public static final String KEY_COVER_TEXT_RENDER_METHOD = "method_cover_text_render";
+    public static final String KEY_COVER_LINE_VISIBLE_METHOD = "method_cover_line_visible";
+    public static final String KEY_COVER_LINE_INVISIBLE_METHOD = "method_cover_line_invisible";
     public static final String KEY_COVER_IMAGE_RENDER_METHOD = "method_cover_image_render";
     public static final String KEY_CHAPTER_DECRYPT_METHOD = "method_chapter_decrypt";
     public static final String KEY_DYNAMIC_METHOD = "method_dynamic";
@@ -48,6 +50,10 @@ public final class HookTargets {
     public static final String KEY_RECOMMEND_NATIVE_PARSE_METHOD = "method_recommend_native_parse";
     public static final String KEY_RECOMMEND_MALL_PARSE_METHOD = "method_recommend_mall_parse";
     public static final String KEY_RECOMMEND_KMP_PARSE_METHOD = "method_recommend_kmp_parse";
+    public static final String KEY_RECOMMEND_LOAD_MORE_METHOD = "method_recommend_load_more";
+    public static final String KEY_RECOMMEND_LOAD_MORE_RESULT_METHOD = "method_recommend_load_more_result";
+    public static final String KEY_RECOMMEND_LOAD_STATE_FIELD = "field_recommend_load_state";
+    public static final String KEY_RECOMMEND_HAS_MORE_FIELD = "field_recommend_has_more";
     public static final String KEY_LUCKY_DOG_METHOD = "method_lucky_dog";
     public static final String KEY_MAIN_ACTIVITY_ON_CREATE_METHOD = "method_main_activity_on_create";
     public static final String KEY_MAIN_HOME_TARGET_METHOD = "method_main_home_target";
@@ -122,6 +128,8 @@ public final class HookTargets {
             KEY_BOOKSHELF_FORMAT_NAME_METHOD,
             KEY_COVER_ORIGINAL_SOURCE_METHOD,
             KEY_COVER_TEXT_RENDER_METHOD,
+            KEY_COVER_LINE_VISIBLE_METHOD,
+            KEY_COVER_LINE_INVISIBLE_METHOD,
             KEY_COVER_IMAGE_RENDER_METHOD,
             KEY_CHAPTER_DECRYPT_METHOD,
             KEY_DYNAMIC_METHOD,
@@ -134,6 +142,10 @@ public final class HookTargets {
             KEY_RECOMMEND_NATIVE_PARSE_METHOD,
             KEY_RECOMMEND_MALL_PARSE_METHOD,
             KEY_RECOMMEND_KMP_PARSE_METHOD,
+            KEY_RECOMMEND_LOAD_MORE_METHOD,
+            KEY_RECOMMEND_LOAD_MORE_RESULT_METHOD,
+            KEY_RECOMMEND_LOAD_STATE_FIELD,
+            KEY_RECOMMEND_HAS_MORE_FIELD,
             KEY_LUCKY_DOG_METHOD,
             KEY_MAIN_ACTIVITY_ON_CREATE_METHOD,
             KEY_MAIN_HOME_TARGET_METHOD,
